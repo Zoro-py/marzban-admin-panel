@@ -1,0 +1,3 @@
+FROM marzban-patched:x2-20261027
+COPY x2_patch5_speed.py /tmp/x2_patch5_speed.py
+RUN python /tmp/x2_patch5_speed.py && python -m py_compile /code/app/xray/x2.py /code/app/jobs/record_usages.py /code/app/routers/subscription.py
