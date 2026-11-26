@@ -13,6 +13,7 @@ from app.services import (
     MoneyBook,
     account_posted_balance,
     attributable_consumed_gb,
+    bill_prepay_package_on_payg_entry,
     billable_bytes,
     cancel_pending_queued_plan,
     effective_rate,
@@ -22,6 +23,7 @@ from app.services import (
     roll_payg_baseline_after_reset,
     roll_usage_baseline_on_payg_entry,
     serialise_billing,
+    snapshot_prepay_package_due,
     sync_marzban_fields,
 )
 
@@ -180,6 +182,15 @@ async def update_group(group_id: int, body: GroupUpdate, session: Session = Depe
     old_rate = group.rate_per_gb
     old_mode = group.billing_mode
     changes = body.model_dump(exclude_unset=True)
+    # prepay->payg: measure every live member's un-invoiced package at the OLD
+    # group rate/mode BEFORE the group changes (see snapshot_prepay_package_due)
+    # — otherwise the flip erases what each member owes for the package.
+    package_dues: dict[int, Optional[dict]] = {}
+    if "billing_mode" in changes and old_mode == BillingMode.prepay and changes["billing_mode"] == BillingMode.payg:
+        for member in session.exec(
+            select(Account).where(Account.group_id == group.id, Account.deleted_at.is_(None))
+        ).all():
+            package_dues[member.id] = snapshot_prepay_package_due(session, member)
     for field, value in changes.items():
         setattr(group, field, value)
     try:
@@ -235,6 +246,11 @@ async def update_group(group_id: int, body: GroupUpdate, session: Session = Depe
                 select(Account).where(Account.group_id == group.id, Account.deleted_at.is_(None))
             ).all()
             for member in members:
+                bill_prepay_package_on_payg_entry(
+                    session, member, package_dues.get(member.id),
+                    reason=f"group {group.id} ({group.name}) billing_mode flipped prepay->payg",
+                    created_by=operator,
+                )
                 roll_usage_baseline_on_payg_entry(
                     session,
                     member,

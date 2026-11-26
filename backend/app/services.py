@@ -598,6 +598,86 @@ def roll_usage_baseline_on_payg_entry(session: Session, account: Account, reason
     return True
 
 
+def snapshot_prepay_package_due(session: Session, account: Account) -> Optional[dict]:
+    """What this account owes for its CURRENT prepay package right now — the
+    sold-but-uninvoiced part (data_limit - billed_data_limit) at today's
+    effective rate — or None when nothing is owed.
+
+    2026-11-26 (owner: «هر اکانتی رو از prepay میکنم payg بدهیش صفر میشه»,
+    live: group ghandehari, agha_reza_new): prepay's pending IS the package,
+    and payg's pending is used_traffic - usage_baseline. Flipping prepay->payg
+    rolled usage_baseline to used_traffic (roll_usage_baseline_on_payg_entry)
+    and left the package un-invoiced, so the account's pending silently
+    collapsed from "the package" to 0 — real money the customer owed vanished
+    from every balance, with no ledger row to show it ever existed. Closing a
+    package out at the flip is exactly what a plan-end/manual settle does
+    (charge the whole package, billed_data_limit = data_limit), so the flip
+    does the same.
+
+    MUST be called BEFORE anything mutates the account (billing_mode,
+    group_id, data_limit via the payg shape, the group's rate): the package
+    size and the rate are read from the prepay world being left."""
+    if not account.data_limit:  # unlimited prepay: no fixed package, invoice by hand
+        return None
+    due_bytes = max(0, account.data_limit - (account.billed_data_limit or 0))
+    if due_bytes <= 0:
+        return None
+    due_gb = due_bytes / GB
+    rate = effective_rate(session, account)
+    amount = round(due_gb * rate, 2)
+    if amount <= 0:
+        return None
+    return {
+        "gb": round(due_gb, 3),
+        "rate": rate,
+        "amount": amount,
+        "consumed_gb": attributable_consumed_gb(session, account),
+        "new_billed": account.data_limit,
+    }
+
+
+def bill_prepay_package_on_payg_entry(
+    session: Session, account: Account, due: Optional[dict], reason: str, created_by: Optional[str] = None,
+) -> Optional[LedgerEntry]:
+    """Posts the charge snapshot_prepay_package_due measured, in the same
+    transaction as the mode flip, and marks the package billed. Returns the
+    entry (None when nothing was owed or the account has no customer to owe it
+    — a charge with no customer never shows in any balance; that case is
+    logged on the account instead of lost silently)."""
+    if not due:
+        return None
+    if not account.customer_id:
+        session.add(AccountEvent(
+            account_id=account.id,
+            action="prepay_package_not_billed_on_payg_entry",
+            detail=f"{due['gb']:g} GB ({due['amount']:g}) of package left un-invoiced: account has no customer ({reason})",
+            created_by=created_by,
+        ))
+        return None
+    entry = LedgerEntry(
+        type=LedgerType.charge,
+        amount=due["amount"],
+        customer_id=account.customer_id,
+        group_id=account.group_id,
+        account_id=account.id,
+        note=f"Package settlement at switch to pay-as-you-go ({utcnow().date().isoformat()})",
+        source=LedgerSource.web,
+        gb_amount=due["gb"],
+        consumed_gb=due["consumed_gb"],
+        consumed_amount=round(due["consumed_gb"] * due["rate"], 2),
+        created_by=created_by,
+    )
+    session.add(entry)
+    account.billed_data_limit = due["new_billed"]
+    session.add(AccountEvent(
+        account_id=account.id,
+        action="prepay_package_billed_on_payg_entry",
+        detail=f"charged {due['amount']:g} for {due['gb']:g} GB package at rate {due['rate']:g}: {reason}",
+        created_by=created_by,
+    ))
+    return entry
+
+
 def get_settings(session: Session) -> AppSettings:
     settings = session.get(AppSettings, 1)
     if settings is None:

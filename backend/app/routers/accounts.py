@@ -58,6 +58,8 @@ from app.services import (
     enrich_accounts,
     neutralize_billed_baseline,
     roll_usage_baseline_on_payg_entry,
+    bill_prepay_package_on_payg_entry,
+    snapshot_prepay_package_due,
     roll_payg_baseline_after_reset,
     serialise_billing,
     sync_marzban_fields,
@@ -577,6 +579,9 @@ async def update_relationship(account_id: int, body: AccountRelationshipUpdate, 
     # stale value is inert again the moment the mode flips back.
     old_group_id = account.group_id
     mode_before = effective_billing_mode(session, account)
+    # Package + rate of the prepay world being left, read before group_id moves
+    # (a new group would change the rate) — see snapshot_prepay_package_due.
+    package_due = snapshot_prepay_package_due(session, account) if mode_before == BillingMode.prepay else None
 
     try:
         for field, value in changes.items():
@@ -602,6 +607,11 @@ async def update_relationship(account_id: int, body: AccountRelationshipUpdate, 
         elif mode_before == BillingMode.prepay and mode_after == BillingMode.payg:
             # (2026-10-26) a shop-linked customer MAY be payg: the bot shows one balance
             # (wallet - debt) and refuses package purchases on a payg service.
+            bill_prepay_package_on_payg_entry(
+                session, account, package_due,
+                reason=f"effective billing mode flipped prepay->payg on relationship change (group_id {old_group_id} -> {account.group_id})",
+                created_by=operator,
+            )
             roll_usage_baseline_on_payg_entry(
                 session,
                 account,
@@ -662,6 +672,15 @@ async def update_billing(account_id: int, body: AccountBillingUpdate, session: S
 
     old_rate = account.rate_per_gb
     old_billing_mode = account.billing_mode
+    # Measure the prepay package BEFORE the rate/mode/data_limit below change
+    # (see snapshot_prepay_package_due): the flip must not erase what it owes.
+    package_due = None
+    if (
+        body.billing_mode == BillingMode.payg
+        and old_billing_mode != BillingMode.payg
+        and not account.group_id
+    ):
+        package_due = snapshot_prepay_package_due(session, account)
     if body.clear_rate:
         account.rate_per_gb = None
     elif body.rate_per_gb is not None:
@@ -726,6 +745,11 @@ async def update_billing(account_id: int, body: AccountBillingUpdate, session: S
         account.expire = None
         account.data_limit = int(PAYG_DEFAULT_DATA_LIMIT_GB * GB)
         payg_shape_applied = True
+        bill_prepay_package_on_payg_entry(
+            session, account, package_due,
+            reason="effective billing mode flipped prepay->payg on a direct billing-mode change",
+            created_by=operator,
+        )
         # 2026-10-20 fix: usage_baseline stays wherever it was (0 by default,
         # never touched while prepay) across this flip -- the very next payg
         # settle then reads used_traffic - usage_baseline as brand-new

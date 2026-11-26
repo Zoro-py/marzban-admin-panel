@@ -266,8 +266,16 @@ with Session(engine) as session:
     a = session.get(Account, ids["safe"])
     mode = effective_billing_mode(session, a)
     check("3b. effective mode is payg (group wins)", mode == BillingMode.payg)
-    check("3c. its REAL pending package (10GB billed of 40GB) was NOT neutralized",
-          a.billed_data_limit == 10 * GB and pre == 10 * GB)
+    # 2026-11-26: the flip now CLOSES OUT the package (charge 30GB x 5000 and
+    # billed_data_limit -> data_limit) instead of letting it vanish; the old
+    # contract here ("billed stays 10GB, no ledger row") was the bug that
+    # zeroed customers' debt on every prepay->payg switch.
+    check("3c. its REAL pending package (10GB billed of 40GB) was billed at the flip",
+          a.billed_data_limit == 40 * GB and pre == 10 * GB)
+    pkg = list(session.exec(select(LedgerEntry).where(
+        LedgerEntry.account_id == ids["safe"], LedgerEntry.type == "charge")).all())
+    check("3c2. exactly one package charge: 30 GB x 5000 = 150000",
+          len(pkg) == 1 and abs(pkg[0].amount - 150000) < 0.01 and abs(pkg[0].gb_amount - 30) < 0.001)
     # 2026-10-20: this used to assert billable_bytes == 1*GB here, treating
     # that 1GB as a harmless, "usage-based" number. It isn't -- usage_baseline
     # was still 0 (its value from before this account ever touched payg), so
@@ -334,10 +342,11 @@ check("4c. activation wrote no neutralize event", len(neutralize_events(ids["act
 with Session(engine) as session:
     ledger_rows = list(session.exec(select(LedgerEntry)).all())
     settled_ledger = [e for e in ledger_rows if e.account_id in (ids["settle"], ids["gm"], ids["act"])]
-    flipped_ledger = [e for e in ledger_rows if e.account_id in (ids["mahan"], ids["m1"], ids["m2"], ids["safe"], ids["m_dead"])]
-check("5a. ledger rows exist ONLY from the deliberate 4a/4b/4c settles",
-      len(ledger_rows) == len(settled_ledger))
-check("5b. the mode-flip neutralization itself created ZERO ledger rows",
+    flipped_ledger = [e for e in ledger_rows if e.account_id in (ids["mahan"], ids["m1"], ids["m2"], ids["m_dead"])]
+    safe_ledger = [e for e in ledger_rows if e.account_id == ids["safe"]]
+check("5a. ledger rows exist ONLY from the deliberate settles + the safe account's package close-out",
+      len(ledger_rows) == len(settled_ledger) + len(safe_ledger))
+check("5b. the payg->prepay neutralization itself created ZERO ledger rows",
       len(flipped_ledger) == 0)
 
 # ── 6) Third path: PATCH /accounts/{id}/billing on a STANDALONE account ────
