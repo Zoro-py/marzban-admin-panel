@@ -21,6 +21,7 @@ from app.config import settings
 from app.db import get_session
 from app.marzban_client import MarzbanAuthError, MarzbanUnavailable, marzban_client
 from app.models import Account, AccountEvent, BillingMode, Customer, Group, LedgerEntry, LedgerSource, LedgerType, QueuedPlan, QueuedPlanStatus, RateChange, utcnow
+from app.payg_shape import PaygShapeRejected, apply_payg_shape_in_marzban
 from app.tunnels import apply_no_tunnel_defaults
 from app.schemas import (
     AccountAdjustRequest,
@@ -42,7 +43,6 @@ from app.schemas import (
     NextPlanRequest,
 )
 from app.services import (
-    GB,
     PAYG_DEFAULT_DATA_LIMIT_GB,
     IdempotencyConflict,
     IdempotencyRegistry,
@@ -605,23 +605,39 @@ async def update_relationship(account_id: int, body: AccountRelationshipUpdate, 
         # mechanism -- same gap neutralize_billed_baseline above closes for
         # the opposite direction.
         elif mode_before == BillingMode.prepay and mode_after == BillingMode.payg:
+            try:
+                shape_applied = await apply_payg_shape_in_marzban(account)
+            except ValueError as exc:
+                raise HTTPException(400, f"Marzban rejected the payg shape: {exc}")
+            except (MarzbanUnavailable, MarzbanAuthError, PaygShapeRejected) as exc:
+                raise HTTPException(502, str(exc))
             # (2026-10-26) a shop-linked customer MAY be payg: the bot shows one balance
             # (wallet - debt) and refuses package purchases on a payg service.
+            reason = f"effective billing mode flipped prepay->payg on relationship change (group_id {old_group_id} -> {account.group_id})"
             bill_prepay_package_on_payg_entry(
                 session, account, package_due,
-                reason=f"effective billing mode flipped prepay->payg on relationship change (group_id {old_group_id} -> {account.group_id})",
+                reason=reason,
                 created_by=operator,
             )
             roll_usage_baseline_on_payg_entry(
                 session,
                 account,
-                reason=f"effective billing mode flipped prepay->payg on relationship change (group_id {old_group_id} -> {account.group_id})",
+                reason=reason,
                 created_by=operator,
             )
             # Same QueuedPlan cleanup update_billing's direct flip already
             # does (2026-10-20) -- a plan auto-queued while this account was
             # prepay must not survive into its new payg life.
             cancel_pending_queued_plan(session, account.id)
+            if shape_applied:
+                session.add(
+                    AccountEvent(
+                        account_id=account.id,
+                        action="payg_shape_applied",
+                        detail=f"payg shape applied: expire cleared, data_limit -> {PAYG_DEFAULT_DATA_LIMIT_GB:g}GB ({reason})",
+                        created_by=operator,
+                    )
+                )
 
         session.add(account)
 
@@ -725,26 +741,17 @@ async def update_billing(account_id: int, body: AccountBillingUpdate, session: S
     # metered usage. Grouped accounts are excluded: their effective mode is
     # the group's, and their limits belong to the group's own management.
     payg_shape_applied = False
-    marzban_user = None
     if (
         body.billing_mode == BillingMode.payg
         and old_billing_mode != BillingMode.payg
         and not account.group_id
     ):
         try:
-            marzban_user = await marzban_client.modify_user(
-                account.marzban_username,
-                {"expire": 0, "data_limit": int(PAYG_DEFAULT_DATA_LIMIT_GB * GB)},
-            )
+            payg_shape_applied = await apply_payg_shape_in_marzban(account)
         except ValueError as exc:
             raise HTTPException(400, f"Marzban rejected the payg shape: {exc}")
-        except (MarzbanUnavailable, MarzbanAuthError) as exc:
+        except (MarzbanUnavailable, MarzbanAuthError, PaygShapeRejected) as exc:
             raise HTTPException(502, str(exc))
-        if marzban_user.get("expire") not in (0, None):
-            raise HTTPException(502, f"Marzban did not accept the no-expiry shape (expire={marzban_user.get('expire')})")
-        account.expire = None
-        account.data_limit = int(PAYG_DEFAULT_DATA_LIMIT_GB * GB)
-        payg_shape_applied = True
         bill_prepay_package_on_payg_entry(
             session, account, package_due,
             reason="effective billing mode flipped prepay->payg on a direct billing-mode change",
@@ -886,7 +893,8 @@ async def adjust_account(
         except (MarzbanUnavailable, MarzbanAuthError) as exc:
             raise HTTPException(502, str(exc))
 
-        account.expire = marzban_user.get("expire", account.expire)
+        exp = marzban_user.get("expire", account.expire)
+        account.expire = None if exp == 0 else exp
         account.data_limit = marzban_user.get("data_limit", account.data_limit)
         account.status = marzban_user.get("status", account.status)
         account.last_synced_at = utcnow()

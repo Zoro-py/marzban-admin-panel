@@ -1,3 +1,4 @@
+import logging
 from datetime import datetime, timedelta
 from typing import Optional
 
@@ -8,9 +9,11 @@ from app.auth import require_auth
 from app.db import get_session
 from app.marzban_client import MarzbanAuthError, MarzbanUnavailable, marzban_client
 from app.models import Account, AccountEvent, BillingMode, Customer, Group, LedgerEntry, LedgerSource, LedgerType, RateChange, utcnow
+from app.payg_shape import PaygShapeRejected, apply_payg_shape_in_marzban
 from app.schemas import AccountRow, GroupCreate, GroupRead, GroupSettleRequest, GroupUpdate, GroupWithBalance, InvoiceLine
 from app.services import (
     MoneyBook,
+    PAYG_DEFAULT_DATA_LIMIT_GB,
     account_posted_balance,
     attributable_consumed_gb,
     bill_prepay_package_on_payg_entry,
@@ -26,6 +29,8 @@ from app.services import (
     snapshot_prepay_package_due,
     sync_marzban_fields,
 )
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/groups", tags=["groups"], dependencies=[Depends(require_auth)])
 
@@ -245,16 +250,41 @@ async def update_group(group_id: int, body: GroupUpdate, session: Session = Depe
             members = session.exec(
                 select(Account).where(Account.group_id == group.id, Account.deleted_at.is_(None))
             ).all()
+            reason = f"group {group.id} ({group.name}) billing_mode flipped prepay->payg"
             for member in members:
+                try:
+                    shape_applied = await apply_payg_shape_in_marzban(member)
+                except (ValueError, MarzbanUnavailable, MarzbanAuthError, PaygShapeRejected) as exc:
+                    # Per-member isolation (AGENTS.md §4.5): a failure on member k
+                    # cannot roll back Marzban changes already applied on 1..k-1,
+                    # and must not leave this member's package debt / baseline un-closed.
+                    logger.warning(
+                        "Failed to apply PAYG shape for %s during group %s flip: %s",
+                        member.marzban_username, group.id, exc,
+                    )
+                    session.add(AccountEvent(
+                        account_id=member.id,
+                        action="payg_shape_failed",
+                        detail=f"Failed to apply payg shape in Marzban ({reason}): {exc}",
+                        created_by=operator,
+                    ))
+                else:
+                    if shape_applied:
+                        session.add(AccountEvent(
+                            account_id=member.id,
+                            action="payg_shape_applied",
+                            detail=f"payg shape applied: expire cleared, data_limit -> {PAYG_DEFAULT_DATA_LIMIT_GB:g}GB ({reason})",
+                            created_by=operator,
+                        ))
                 bill_prepay_package_on_payg_entry(
                     session, member, package_dues.get(member.id),
-                    reason=f"group {group.id} ({group.name}) billing_mode flipped prepay->payg",
+                    reason=reason,
                     created_by=operator,
                 )
                 roll_usage_baseline_on_payg_entry(
                     session,
                     member,
-                    reason=f"group {group.id} ({group.name}) billing_mode flipped prepay->payg",
+                    reason=reason,
                     created_by=operator,
                 )
                 cancel_pending_queued_plan(session, member.id)
