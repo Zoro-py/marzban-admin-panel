@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { accountsApi, apiErrorMessage } from '@/lib/api'
+import type { BillingMode } from '@/lib/types'
 import { cn } from '@/lib/utils'
 
 /** Per-account auto-renew toggle, usable straight from the accounts table
@@ -15,13 +16,16 @@ export function AutoRenewSwitch({
   accountId,
   username,
   enabled,
+  effectiveBillingMode,
   className,
 }: {
   accountId: number
   username: string
   enabled: boolean
+  effectiveBillingMode?: BillingMode
   className?: string
 }) {
+  const isPayg = effectiveBillingMode === 'payg'
   const queryClient = useQueryClient()
 
   const mutation = useMutation({
@@ -55,10 +59,17 @@ export function AutoRenewSwitch({
         e.stopPropagation()
         toggle()
       }}
-      title={enabled ? 'Auto-renew on — click to turn off' : 'Auto-renew off — click to turn on'}
+      title={
+        isPayg
+          ? 'Not used in Pay-as-you-go mode — auto-renew only queues next plans for Prepay accounts'
+          : enabled
+            ? 'Auto-renew on — click to turn off'
+            : 'Auto-renew off — click to turn on'
+      }
       className={cn(
         'relative inline-flex h-4.5 w-8 shrink-0 items-center rounded-full border transition-colors disabled:opacity-50',
         enabled ? 'border-primary/50 bg-primary/80' : 'border-border bg-muted',
+        isPayg && 'opacity-45',
         className,
       )}
     >

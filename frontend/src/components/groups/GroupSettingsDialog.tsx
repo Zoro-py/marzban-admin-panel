@@ -116,6 +116,13 @@ export function GroupSettingsDialog({ group, trigger }: GroupSettingsDialogProps
               </div>
             )}
           </div>
+
+          {group.billing_mode === 'prepay' && billingMode === 'payg' && (
+            <p className="rounded-md border border-border bg-muted/40 p-2.5 text-[11px] leading-relaxed text-muted-foreground">
+              Switching this group to Pay-as-you-go will close out any unbilled prepay packages, clear member expiry
+              dates, set a 300 GB safety cap in Marzban, and reactivate expired or limited members.
+            </p>
+          )}
         </div>
 
         <DialogFooter>

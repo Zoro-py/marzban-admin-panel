@@ -511,7 +511,13 @@ function AccountTableRow({
         </span>
       </TableCell>
       <TableCell className="hidden text-center sm:table-cell" onClick={(e) => e.stopPropagation()}>
-        <AutoRenewSwitch accountId={a.id} username={a.marzban_username} enabled={a.auto_renew_enabled} className="mx-auto" />
+        <AutoRenewSwitch
+          accountId={a.id}
+          username={a.marzban_username}
+          enabled={a.auto_renew_enabled}
+          effectiveBillingMode={a.effective_billing_mode}
+          className="mx-auto"
+        />
       </TableCell>
       <TableCell className="hidden md:table-cell">
         {a.customer_id || a.group_id ? (

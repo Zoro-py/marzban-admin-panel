@@ -419,6 +419,21 @@ function AdjustSection({ account, canBill }: { account: AccountRow; canBill: boo
     onError: (err) => toast.error(apiErrorMessage(err)),
   })
 
+  const clearExpireMutation = useMutation({
+    mutationFn: () =>
+      accountsApi.adjust(account.id, {
+        set_expire: 0,
+        note: note || 'Cleared expiry (never)',
+      }),
+    onSuccess: () => {
+      toast.success(`Cleared expiry for ${account.marzban_username}`)
+      invalidate()
+      setExtendDays('')
+      setNote('')
+    },
+    onError: (err) => toast.error(apiErrorMessage(err)),
+  })
+
   // "Record a debt" defaults checked so adding GB bills it by default — but if
   // the operator leaves the amount blank (e.g. no rate configured anywhere in
   // the account/group/default chain), the checkbox alone does nothing: the box
@@ -452,7 +467,7 @@ function AdjustSection({ account, canBill }: { account: AccountRow; canBill: boo
         <div className="flex flex-col gap-1.5">
           <Label htmlFor="insp-days" className="text-xs">Days ±</Label>
           <UnitInput id="insp-days" unit="days" value={extendDays || ''} onChange={(e) => setExtendDays(e.target.value)} placeholder="31" />
-          <div className="flex gap-1">
+          <div className="flex flex-wrap gap-1">
             {DAY_PRESETS.map((d) => (
               <button
                 key={d}
@@ -463,6 +478,20 @@ function AdjustSection({ account, canBill }: { account: AccountRow; canBill: boo
                 {d > 0 ? `+${d}` : d}
               </button>
             ))}
+            {account.expire !== null && (
+              <button
+                type="button"
+                disabled={clearExpireMutation.isPending || mutation.isPending}
+                onClick={() => {
+                  if (window.confirm(`Remove expiry date for ${account.marzban_username}? It will never expire by time.`)) {
+                    clearExpireMutation.mutate()
+                  }
+                }}
+                className="rounded border border-border bg-muted/60 px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-50"
+              >
+                {clearExpireMutation.isPending ? 'Clearing…' : 'Never expire'}
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -736,6 +765,8 @@ function InvoiceSection({ account, canBill }: { account: AccountRow; canBill: bo
 }
 
 function BillingSection({ account }: { account: AccountRow }) {
+  const isGrouped = account.group_id !== null
+  const isEffectivePayg = account.effective_billing_mode === 'payg'
   const [rateInput, setRateInput] = React.useState(account.rate_per_gb != null ? String(account.rate_per_gb) : '')
   const [billingMode, setBillingMode] = React.useState<BillingMode>(account.billing_mode)
   const [autoRenewEnabled, setAutoRenewEnabled] = React.useState(account.auto_renew_enabled)
@@ -744,7 +775,8 @@ function BillingSection({ account }: { account: AccountRow }) {
   const mutation = useMutation({
     mutationFn: () =>
       accountsApi.updateBilling(account.id, {
-        billing_mode: billingMode,
+        // Grouped accounts always follow their group's billing mode; do not mutate the inert field.
+        ...(isGrouped ? {} : { billing_mode: billingMode }),
         auto_renew_enabled: autoRenewEnabled,
         ...(rateInput ? { rate_per_gb: Number(rateInput) } : { clear_rate: true }),
       }),
@@ -773,7 +805,11 @@ function BillingSection({ account }: { account: AccountRow }) {
       </div>
       <div className="flex flex-col gap-1.5">
         <Label className="text-xs">Billing mode</Label>
-        <Select value={billingMode} onValueChange={(v) => setBillingMode(v as BillingMode)}>
+        <Select
+          value={isGrouped ? account.effective_billing_mode : billingMode}
+          onValueChange={(v) => setBillingMode(v as BillingMode)}
+          disabled={isGrouped}
+        >
           <SelectTrigger>
             <SelectValue />
           </SelectTrigger>
@@ -782,11 +818,10 @@ function BillingSection({ account }: { account: AccountRow }) {
             <SelectItem value="payg">Pay-as-you-go — reset suggests a charge for actual usage</SelectItem>
           </SelectContent>
         </Select>
-        {account.effective_billing_mode !== account.billing_mode && (
+        {isGrouped && (
           <p className="text-[11px] leading-relaxed font-medium text-warning">
-            This account is billed as {BILLING_MODE_LABEL[account.effective_billing_mode]} right now: a grouped account
-            always follows its group's mode, so the field above is inert until it leaves the group. Change the mode in
-            the group's settings.
+            Controlled by group «{account.group_name ?? `#${account.group_id}`}» ({BILLING_MODE_LABEL[account.effective_billing_mode]}).
+            Change billing mode in the group's settings.
           </p>
         )}
       </div>
@@ -798,6 +833,12 @@ function BillingSection({ account }: { account: AccountRow }) {
             Off means this account is never auto-queued for renewal near quota/expiry, no matter how close it gets —
             renew it by hand, every time. Use for comp/staff/family accounts you don't want auto-priced.
           </p>
+          {isEffectivePayg && (
+            <p className="mt-1 font-medium text-warning">
+              Not used in Pay-as-you-go mode — PAYG accounts have no fixed package to auto-renew (they only auto-reset
+              when hitting their data cap).
+            </p>
+          )}
         </span>
       </label>
       <Button size="sm" variant="outline" onClick={() => mutation.mutate()} disabled={mutation.isPending}>
