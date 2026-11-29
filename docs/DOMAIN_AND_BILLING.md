@@ -101,6 +101,16 @@ mode payg→prepay (relationship change, group mode change, direct billing PATCH
 `tests/test_billed_baseline_mode_flip.py` sections 4/5/6 + `test_group_mode_flip_stress.py`
 lock all three.
 
+**PAYG standard shape on `prepay → payg` transitions (2026-09-17 / 2026-11-29).** When an
+account's effective mode flips `prepay → payg` — standalone (`PATCH /accounts/{id}/billing`),
+via relationship (`PATCH /accounts/{id}/relationship`), or group-wide (`PATCH /groups/{id}`) —
+`app/payg_shape.py::apply_payg_shape_in_marzban()` sets Marzban's `expire=0` (never expires) and
+`data_limit=300 GiB` without forcing `status` (so Marzban reactivates `expired`/`limited`
+accounts while keeping operator-`disabled` accounts disabled). Package close-out
+(`snapshot_prepay_package_due` + `bill_prepay_package_on_payg_entry`) and baseline rolling
+(`roll_usage_baseline_on_payg_entry`) run alongside it; group flips isolate Marzban failures
+per member (`AGENTS.md §4.5`). `tests/test_payg_shape.py`, `tests/test_group_payg_shape.py`.
+
 ## 3. Settle vs Reset — two related but distinct actions
 
 | | **Settle** (`POST .../settle`) | **Reset** (`POST /accounts/{id}/reset`) |
