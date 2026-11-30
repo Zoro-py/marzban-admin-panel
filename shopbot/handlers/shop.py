@@ -875,6 +875,26 @@ async def on_auto_renew(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
         await _reply(update, texts.auto_renew_ok(result["data_limit_gb"]), session)
 
 
+async def _reply_markdown(message, text: str, **kwargs) -> None:
+    """Send `text` as legacy Markdown (the tap-to-copy card/amount spans), and
+    NEVER let a formatting failure cost the customer the message.
+
+    Live incident 2026-11-30: a service label such as name_2 went into the
+    text unescaped, Telegram answered "can't parse entities", and the customer
+    got the generic error instead of the card to pay into - three times in a
+    row. The callers escape what they know is dynamic; this is the net under
+    them: on a parse rejection the same text goes out as plain text (the
+    markup characters stripped), so the payment instructions always arrive."""
+    from telegram.error import BadRequest
+    try:
+        await message.reply_text(text, parse_mode=ParseMode.MARKDOWN, **kwargs)
+    except BadRequest as exc:
+        if "parse entities" not in str(exc).lower():
+            raise
+        logger.warning("Markdown rejected (%s); resending as plain text", exc)
+        await message.reply_text(text.replace("`", "").replace("\\", ""), **kwargs)
+
+
 def _payment_request_text(intent: dict, ask: int | None = None) -> str:
     """The plan, then the one number to transfer.
 
@@ -892,7 +912,7 @@ def _payment_request_text(intent: dict, ask: int | None = None) -> str:
     """
     head = f"🛒 {texts.gb(intent['data_limit_gb'])} — {texts.fa(intent['duration_days'])} روزه\n"
     if intent.get("target_label"):
-        head = texts.renew_target_line(intent["target_label"]) + "\n" + head
+        head = texts.renew_target_line(texts.md_escape(intent["target_label"])) + "\n" + head
     if intent["balance"] > 0:
         head += (
             f"قیمت: {texts.money(intent['price'])}\n"
@@ -1034,10 +1054,10 @@ async def _payment_screens(update: Update, context: ContextTypes.DEFAULT_TYPE,
     ask = max(int(intent["shortfall"]), int(session.get("min_topup") or 0))
     context.user_data[_STATE] = _STATE_AWAITING_RECEIPT
     context.user_data[_PENDING_AMOUNT] = ask
-    head = f"{username_note}\n" if username_note else ""
-    await update.effective_message.reply_text(
+    head = f"{texts.md_escape(username_note)}"+"\n" if username_note else ""
+    await _reply_markdown(
+        update.effective_message,
         head + _payment_request_text(intent, ask),
-        parse_mode=ParseMode.MARKDOWN,
         reply_markup=_cancel_keyboard(session),
     )
 
@@ -1147,21 +1167,21 @@ async def _handle_topup_amount(update: Update, context: ContextTypes.DEFAULT_TYP
     # whose flag _PENDING_FOR_DEBT already rides user_data).
     context.user_data.pop(_ORDER_ID, None)
     if for_debt:
-        await update.effective_message.reply_text(
+        await _reply_markdown(
+            update.effective_message,
             texts.debt_receipt_instructions(
                 value, session["card_number"], session.get("card_holder"),
                 session.get("approval_eta_minutes", 30),
             ),
-            parse_mode=ParseMode.MARKDOWN,
             reply_markup=_cancel_keyboard(session),
         )
         return
-    await update.effective_message.reply_text(
+    await _reply_markdown(
+        update.effective_message,
         texts.topup_instructions(
             value, session["card_number"], session.get("card_holder"),
             session.get("approval_eta_minutes", 30),
         ),
-        parse_mode=ParseMode.MARKDOWN,
         reply_markup=_cancel_keyboard(session),
     )
 

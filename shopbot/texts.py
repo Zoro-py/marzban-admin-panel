@@ -618,7 +618,7 @@ def debt_receipt_instructions(amount: int, card: str, holder, eta: int) -> str:
         "عکس، فایلِ عکس یا PDF، یا کد پیگیری. "
         "این پرداخت ماندهٔ پرداخت‌نشده‌تان را کم می‌کند (شارژ موجودی نمی‌شود).\n\n"
         f"شماره کارت: `{card}`\n"
-        + (f"به نام {holder}\n" if holder else "")
+        + (f"به نام {md_escape(holder)}\n" if holder else "")
         + f"\nمعمولاً تا {fa(eta)} دقیقه بررسی می‌شود."
     )
 
