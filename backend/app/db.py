@@ -48,6 +48,8 @@ def _run_lightweight_migrations() -> None:
             # Label only ('individual' | 'family'); every pre-existing customer
             # stays 'individual', which is what they were. No money reads it.
             conn.execute(text("ALTER TABLE customer ADD COLUMN kind VARCHAR NOT NULL DEFAULT 'individual'"))
+        if existing_customer and "archived_at" not in existing_customer:
+            conn.execute(text("ALTER TABLE customer ADD COLUMN archived_at DATETIME"))
         if existing_customer:
             # Also when the column was already there (added by hand or by an
             # older partial run): the index must exist whenever the column does.

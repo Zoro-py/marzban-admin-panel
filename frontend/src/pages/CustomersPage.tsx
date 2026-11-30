@@ -29,9 +29,10 @@ export function CustomersPage() {
     setSearchParams(next, { replace: true })
   }
 
+  const [showRemoved, setShowRemoved] = React.useState(false)
   const { data, isLoading } = useQuery({
-    queryKey: ['customers', since],
-    queryFn: () => customersApi.list(since ? { since } : undefined),
+    queryKey: ['customers', since, showRemoved],
+    queryFn: () => customersApi.list({ ...(since ? { since } : {}), ...(showRemoved ? { include_archived: true } : {}) }),
   })
   const [search, setSearch] = React.useState('')
   const [familiesOnly, setFamiliesOnly] = React.useState(false)
@@ -72,6 +73,15 @@ export function CustomersPage() {
           onClick={() => setFamiliesOnly((v) => !v)}
         >
           Families only
+        </Button>
+        <Button
+          type="button"
+          size="sm"
+          variant={showRemoved ? 'default' : 'outline'}
+          aria-pressed={showRemoved}
+          onClick={() => setShowRemoved((v) => !v)}
+        >
+          Show removed
         </Button>
       </div>
 

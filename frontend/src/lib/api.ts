@@ -134,13 +134,16 @@ export async function login(username: string, password: string, rememberMe: bool
 
 // ---- customers ----
 export const customersApi = {
-  list: async (params?: { since?: string }) => (await api.get<CustomerWithBalance[]>('/api/customers', { params })).data,
+  list: async (params?: { since?: string; include_archived?: boolean }) => (await api.get<CustomerWithBalance[]>('/api/customers', { params })).data,
   get: async (id: number) => (await api.get<CustomerWithBalance>(`/api/customers/${id}`)).data,
   create: async (body: { name: string; contact?: string; is_group_rep?: boolean; kind?: 'individual' | 'family' }) =>
     (await api.post<Customer>('/api/customers', body)).data,
   update: async (id: number, body: Partial<{ name: string; contact: string; is_group_rep: boolean }>) =>
     (await api.patch<Customer>(`/api/customers/${id}`, body)).data,
   accounts: async (id: number) => (await api.get<AccountRow[]>(`/api/customers/${id}/accounts`)).data,
+  // Soft delete: hides the customer, keeps every ledger row. 409 + a Persian reason while accounts/debt remain.
+  archive: async (id: number) => (await api.delete<Customer>(`/api/customers/${id}`)).data,
+  restore: async (id: number) => (await api.post<Customer>(`/api/customers/${id}/restore`)).data,
 }
 
 // ---- groups ----

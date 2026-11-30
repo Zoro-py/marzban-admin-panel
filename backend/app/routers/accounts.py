@@ -282,6 +282,7 @@ async def _plan_bulk(body: BulkAccountCreateRequest, session: Session):
             count=body.count,
             taken=taken,
             start_index=body.start_index,
+            exact_name=body.exact_name,
         )
     except ValueError as exc:
         raise HTTPException(400, str(exc))
@@ -311,7 +312,7 @@ async def preview_bulk_accounts(body: BulkAccountCreateRequest, session: Session
     )
 
 
-def _ensure_family_customer(session: Session, base_name: str) -> tuple[Customer, bool]:
+def _ensure_family_customer(session: Session, base_name: str, kind: str = "family") -> tuple[Customer, bool]:
     """The customer a default (owner-less) bulk batch is attached to: an
     existing customer with exactly this name (case-insensitive — rerunning or
     extending a family must not mint a second «khanevade»), else a new one
@@ -321,8 +322,11 @@ def _ensure_family_customer(session: Session, base_name: str) -> tuple[Customer,
     wanted = base_name.strip().lower()
     for c in session.exec(select(Customer)).all():
         if c.name.strip().lower() == wanted:
+            if c.archived_at is not None:
+                c.archived_at = None  # a new account for an archived customer revives them
+                session.add(c)
             return c, False
-    customer = Customer(name=base_name.strip(), kind="family")
+    customer = Customer(name=base_name.strip(), kind=kind)
     session.add(customer)
     session.flush()
     return customer, True
@@ -349,9 +353,17 @@ async def create_bulk_accounts(
     # Computed ONCE, before the loop, so every account in the batch carries
     # the identical expiry. Computing it per item would make the last account
     # of a slow 50-account batch expire measurably later than the first.
-    expire_ts = int(time.time()) + body.expire_days * SECONDS_IN_DAY if body.expire_days else None
-    data_limit_bytes = bytes_from_gb(body.data_limit_gb) if body.data_limit_gb else None
-    plan_line = format_plan_line(body.data_limit_gb, body.expire_days)
+    if body.billing_mode == BillingMode.payg:
+        # payg's standard shape from birth (no expiry, 300 GiB soft cap) — the
+        # same shape apply_payg_shape_in_marzban gives an account that flips
+        # to payg, minus the create-then-flip round trip.
+        expire_ts = None
+        data_limit_bytes = bytes_from_gb(PAYG_DEFAULT_DATA_LIMIT_GB)
+        plan_line = format_plan_line(PAYG_DEFAULT_DATA_LIMIT_GB, None) + " (payg)"
+    else:
+        expire_ts = int(time.time()) + body.expire_days * SECONDS_IN_DAY if body.expire_days else None
+        data_limit_bytes = bytes_from_gb(body.data_limit_gb) if body.data_limit_gb else None
+        plan_line = format_plan_line(body.data_limit_gb, body.expire_days)
 
     items: list[BulkAccountItem] = []
     deliveries: list[DeliveryItem] = []
@@ -421,7 +433,10 @@ async def create_bulk_accounts(
         if needs_family and owner_customer is None and not family_setup_failed:
             for attempt in (1, 2):
                 try:
-                    owner_customer, family_created_here = _ensure_family_customer(session, body.base_name)
+                    owner_customer, family_created_here = (
+                        _ensure_family_customer(session, body.base_name, kind="individual")
+                        if body.exact_name else _ensure_family_customer(session, body.base_name)
+                    )
                     break
                 except Exception:  # noqa: BLE001 — falls through to an unowned row rather than losing the account
                     session.rollback()
@@ -449,6 +464,7 @@ async def create_bulk_accounts(
             subscription_url=marzban_user.get("subscription_url"),
             last_synced_at=now,
             auto_renew_enabled=body.auto_renew_enabled,
+            billing_mode=body.billing_mode,
         )
         try:
             session.add(account)
@@ -460,7 +476,8 @@ async def create_bulk_accounts(
             session.add(AccountEvent(
                 account_id=account.id,
                 action="create",
-                detail=f"Created via bulk batch '{body.base_name}' ({plan_line})",
+                detail=(f"Created via panel as '{body.base_name}' ({plan_line})" if body.exact_name
+                        else f"Created via bulk batch '{body.base_name}' ({plan_line})"),
                 created_by=operator,
             ))
             session.commit()

@@ -1,6 +1,8 @@
-import { Link, useParams } from 'react-router-dom'
-import { useQuery } from '@tanstack/react-query'
-import { ArrowLeft, Building2 } from 'lucide-react'
+import { Link, useNavigate, useParams } from 'react-router-dom'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { toast } from 'sonner'
+import { ArrowLeft, Building2, Trash2, Undo2 } from 'lucide-react'
+import { Button } from '@/components/ui/button'
 import { customersApi, ledgerApi } from '@/lib/api'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Badge } from '@/components/ui/badge'
@@ -19,10 +21,31 @@ export function CustomerDetailPage() {
   const { id } = useParams<{ id: string }>()
   const customerId = Number(id)
   const openAccount = useOpenAccountInspector()
+  const navigate = useNavigate()
+  const queryClient = useQueryClient()
 
   const customerQuery = useQuery({ queryKey: ['customers', customerId], queryFn: () => customersApi.get(customerId) })
   const accountsQuery = useQuery({ queryKey: ['accounts', { customerId }], queryFn: () => customersApi.accounts(customerId) })
   const ledgerQuery = useQuery({ queryKey: ['ledger', { customerId }], queryFn: () => ledgerApi.list({ customer_id: customerId }) })
+
+  // Soft delete: hides the customer, keeps every ledger row. The backend refuses (409, with the
+  // reason in Persian) while live accounts, an unpaid balance, a group or a shop link remain; that
+  // message is toasted by main.tsx's MutationCache, so there is no local onError.
+  const archiveMutation = useMutation({
+    mutationFn: () => customersApi.archive(customerId),
+    onSuccess: () => {
+      toast.success('Customer removed from the lists (history kept)')
+      queryClient.invalidateQueries({ queryKey: ['customers'] })
+      navigate('/customers')
+    },
+  })
+  const restoreMutation = useMutation({
+    mutationFn: () => customersApi.restore(customerId),
+    onSuccess: () => {
+      toast.success('Customer restored')
+      queryClient.invalidateQueries({ queryKey: ['customers'] })
+    },
+  })
 
   if (customerQuery.isLoading || !customerQuery.data) {
     return <p className="text-xs text-muted-foreground">Loading…</p>
@@ -38,7 +61,10 @@ export function CustomerDetailPage() {
 
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-lg font-semibold tracking-tight">{customer.name}</h1>
+          <h1 className="text-lg font-semibold tracking-tight">
+            {customer.name}
+            {customer.archived_at && <Badge variant="outline" className="ml-2 align-middle text-[10px]">Removed</Badge>}
+          </h1>
           <p className="text-xs text-muted-foreground">{customer.contact ?? 'No contact info'}</p>
         </div>
         <div className="flex flex-wrap items-center gap-3">
@@ -57,6 +83,25 @@ export function CustomerDetailPage() {
             currentBalance={customer.net_owed}
           />
           <NewAccountDialog defaultCustomerId={customerId} />
+          {customer.archived_at ? (
+            <Button size="sm" variant="outline" className="gap-1.5" disabled={restoreMutation.isPending} onClick={() => restoreMutation.mutate()}>
+              <Undo2 className="h-4 w-4" /> Restore
+            </Button>
+          ) : (
+            <Button
+              size="sm"
+              variant="outline"
+              className="gap-1.5 text-destructive hover:text-destructive"
+              disabled={archiveMutation.isPending}
+              onClick={() => {
+                if (window.confirm(`Remove “${customer.name}” from the lists? Their history is kept and you can restore them later.`)) {
+                  archiveMutation.mutate()
+                }
+              }}
+            >
+              <Trash2 className="h-4 w-4" /> Delete customer
+            </Button>
+          )}
         </div>
       </div>
 

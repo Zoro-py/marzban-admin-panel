@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Any, Literal, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from app.models import (
     AccountRole,
@@ -38,6 +38,7 @@ class CustomerRead(BaseModel):
     is_group_rep: bool
     kind: str = "individual"
     created_at: datetime
+    archived_at: Optional[datetime] = None
 
 
 class CustomerWithBalance(CustomerRead):
@@ -592,6 +593,27 @@ class BulkAccountCreateRequest(BaseModel):
     # Applied to every account created in this batch. Default False since
     # 2026-10-27 (auto-renew is opt-IN now) - see Account.auto_renew_enabled.
     auto_renew_enabled: bool = False
+
+    # 2026-11-30 (owner: «توی پنل اکانت نمیشه ساخت»): the batch flow only makes
+    # base1, base2, ... — there was no way to make ONE account with an exact
+    # name from the panel. exact_name=True creates exactly `base_name` (count
+    # must be 1); everything else (customer, QR to the operator chat, plan,
+    # tracking) is the same code path as a batch.
+    exact_name: bool = False
+    # What the account is billed as from its first second. payg is created in
+    # payg's standard shape directly (no expiry, 300 GiB cap; data_limit_gb and
+    # expire_days are ignored) instead of the old create-as-prepay-then-flip,
+    # which is what produced the phantom package charge on niroo_shayan.
+    billing_mode: BillingMode = BillingMode.prepay
+
+    @model_validator(mode="after")
+    def _exact_name_rules(self):
+        if self.exact_name:
+            if self.count != 1:
+                raise ValueError("exact_name creates exactly one account: count must be 1")
+            if len(self.base_name) < 3:
+                raise ValueError("Marzban usernames need at least 3 characters")
+        return self
 
 
 class BulkAccountPlannedName(BaseModel):

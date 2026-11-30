@@ -1,23 +1,7 @@
 import * as React from 'react'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { toast } from 'sonner'
-import { accountsApi, customersApi, groupsApi } from '@/lib/api'
-import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from '@/components/ui/dialog'
-import { SearchableSelect } from '@/components/ui/searchable-select'
 import { UserPlus } from 'lucide-react'
-
-const NONE = '__none__'
+import { Button } from '@/components/ui/button'
+import { BulkAccountDialog } from '@/components/accounts/BulkAccountDialog'
 
 interface NewAccountDialogProps {
   defaultCustomerId?: number
@@ -25,122 +9,27 @@ interface NewAccountDialogProps {
   trigger?: React.ReactNode
 }
 
+/**
+ * "New account": ONE account with exactly the typed username, prepay or payg
+ * from its first second. 2026-11-30: this used to be its own form posting a raw
+ * POST /api/accounts (no QR/link delivery, no stored subscription link, no
+ * payg, a Cancel button that submitted the form). It now rides the family-batch
+ * path in exact-name mode, so creation, customer assignment, the Telegram QR
+ * and the copyable subscription link are the same code the batch flow uses.
+ */
 export function NewAccountDialog({ defaultCustomerId, defaultGroupId, trigger }: NewAccountDialogProps) {
-  const [open, setOpen] = React.useState(false)
-  const [username, setUsername] = React.useState('')
-  const [customerId, setCustomerId] = React.useState<string>(defaultCustomerId ? String(defaultCustomerId) : NONE)
-  const [groupId, setGroupId] = React.useState<string>(defaultGroupId ? String(defaultGroupId) : NONE)
-  const [expireDays, setExpireDays] = React.useState('30')
-  const [dataLimitGb, setDataLimitGb] = React.useState('')
-  const [ratePerGb, setRatePerGb] = React.useState('')
-  const queryClient = useQueryClient()
-
-  const customersQuery = useQuery({ queryKey: ['customers'], queryFn: () => customersApi.list(), enabled: open })
-  const groupsQuery = useQuery({ queryKey: ['groups'], queryFn: () => groupsApi.list(), enabled: open })
-
-  const mutation = useMutation({
-    mutationFn: () =>
-      accountsApi.create({
-        marzban_username: username.trim(),
-        customer_id: customerId === NONE ? null : Number(customerId),
-        group_id: groupId === NONE ? null : Number(groupId),
-        expire: expireDays ? Math.floor(Date.now() / 1000) + Number(expireDays) * 86400 : null,
-        data_limit: dataLimitGb ? Math.round(Number(dataLimitGb) * 1024 ** 3) : null,
-        rate_per_gb: ratePerGb ? Number(ratePerGb) : null,
-      }),
-    onSuccess: (account) => {
-      toast.success(`Created ${account.marzban_username} in Marzban`)
-      queryClient.invalidateQueries({ queryKey: ['accounts'] })
-      queryClient.invalidateQueries({ queryKey: ['reports'] })
-      queryClient.invalidateQueries({ queryKey: ['customers'] })
-      queryClient.invalidateQueries({ queryKey: ['groups'] })
-      setOpen(false)
-      setUsername('')
-      setDataLimitGb('')
-      setRatePerGb('')
-    },
-  })
-
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger asChild>
-        {trigger ?? (
+    <BulkAccountDialog
+      exact
+      defaultCustomerId={defaultCustomerId}
+      defaultGroupId={defaultGroupId}
+      trigger={
+        trigger ?? (
           <Button size="sm" className="gap-1.5">
             <UserPlus className="h-4 w-4" /> New account
           </Button>
-        )}
-      </DialogTrigger>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>Create a new Marzban account</DialogTitle>
-          <DialogDescription>This creates the user directly in Marzban, then tracks it here.</DialogDescription>
-        </DialogHeader>
-
-        <form onSubmit={(e) => { e.preventDefault(); mutation.mutate(); }}>
-          <div className="flex flex-col gap-3">
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor="username">Marzban username</Label>
-            <Input id="username" value={username || ''} onChange={(e) => setUsername(e.target.value)} placeholder="ali_family_2" autoFocus />
-          </div>
-
-          <div className="grid grid-cols-2 gap-3">
-            <div className="flex flex-col gap-1.5">
-              <Label>Customer</Label>
-              <SearchableSelect
-                value={customerId}
-                onValueChange={setCustomerId}
-                placeholder="Unassigned"
-                searchPlaceholder="Search customers…"
-                options={[
-                  { value: NONE, label: 'Unassigned' },
-                  ...(customersQuery.data ?? []).map((c) => ({ value: String(c.id), label: c.name })),
-                ]}
-              />
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <Label>Group (pay-as-you-go)</Label>
-              <SearchableSelect
-                value={groupId}
-                onValueChange={setGroupId}
-                placeholder="None"
-                searchPlaceholder="Search groups…"
-                options={[
-                  { value: NONE, label: 'None' },
-                  ...(groupsQuery.data ?? []).map((g) => ({ value: String(g.id), label: g.name })),
-                ]}
-              />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-2 gap-3">
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="expire-days">Expires in (days, blank = never)</Label>
-              <Input id="expire-days" type="number" value={expireDays || ''} onChange={(e) => setExpireDays(e.target.value)} placeholder="30" />
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="data-limit">Data limit (GB, blank = unlimited)</Label>
-              <Input id="data-limit" type="number" value={dataLimitGb || ''} onChange={(e) => setDataLimitGb(e.target.value)} placeholder="50" />
-            </div>
-          </div>
-
-          {groupId === NONE && (
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="rate">Standalone pay-as-you-go rate (Toman/GB, optional)</Label>
-              <Input id="rate" type="number" value={ratePerGb || ''} onChange={(e) => setRatePerGb(e.target.value)} placeholder="20000" />
-            </div>
-          )}
-        </div>
-
-        <DialogFooter>
-          <Button variant="outline" onClick={() => setOpen(false)}>
-            Cancel
-          </Button>
-          <Button type="submit" disabled={!username.trim() || mutation.isPending}>
-            {mutation.isPending ? 'Creating…' : 'Create'}
-          </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
+        )
+      }
+    />
   )
 }

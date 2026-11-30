@@ -11,6 +11,8 @@ export interface Customer {
   // Label only: 'family' = one payer owning several accounts. No money math reads it.
   kind: 'individual' | 'family'
   created_at: string
+  // Set when the customer was removed from the lists (soft delete); history is kept.
+  archived_at?: string | null
 }
 
 export interface CustomerWithBalance extends Customer {
@@ -152,6 +154,10 @@ export interface BulkAccountRequest {
   notify?: boolean
   // Applied to every account in the batch. Default true (today's behavior).
   auto_renew_enabled?: boolean
+  // One account with EXACTLY base_name (count must be 1), no numeric suffix.
+  exact_name?: boolean
+  // payg is created in payg's standard shape (no expiry, 300 GiB cap); days/GB are ignored.
+  billing_mode?: BillingMode
 }
 
 export type UsageConfidence = 'insufficient_data' | 'preliminary' | 'full'

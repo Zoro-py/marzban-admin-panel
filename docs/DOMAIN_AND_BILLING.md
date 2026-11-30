@@ -111,6 +111,23 @@ accounts while keeping operator-`disabled` accounts disabled). Package close-out
 (`roll_usage_baseline_on_payg_entry`) run alongside it; group flips isolate Marzban failures
 per member (`AGENTS.md §4.5`). `tests/test_payg_shape.py`, `tests/test_group_payg_shape.py`.
 
+**Untouched accounts are not "sold packages" (2026-11-30).** Creating an account gives it a default
+package size with `billed_data_limit = 0`, which `snapshot_prepay_package_due` would read as a
+whole sold-but-uninvoiced package at the payg flip (live: `niroo_shayan`, created then flipped 15 s
+later, was charged 1,500,000 for 300 GB nobody sold). `services.is_pristine_account` (no traffic
+ever, nothing billed, no live ledger row) now makes the flip charge nothing. Any usage or any ledger
+row keeps the 2026-11-26 close-out, so the vanishing-debt fix stays intact
+(`tests/test_prepay_to_payg_keeps_debt.py` §6). The panel can also create an account **as payg**
+(`POST /api/accounts/bulk` with `billing_mode=payg`, `exact_name=true` for one exact username):
+payg's standard shape is applied at creation, so there is no create-then-flip step at all.
+
+**Removing a customer = archiving (2026-11-30).** `DELETE /api/customers/{id}` sets
+`Customer.archived_at`; nothing is deleted, every ledger row and soft-deleted account keeps its
+`customer_id`. Refused (409, Persian reason) while the customer has live accounts, represents a
+group, is linked to a shop user, or has a non-zero net balance. `POST /api/customers/{id}/restore`
+undoes it; a new batch/account created under an archived customer's exact name revives them.
+Lists hide archived customers unless `?include_archived=true`.
+
 ## 3. Settle vs Reset — two related but distinct actions
 
 | | **Settle** (`POST .../settle`) | **Reset** (`POST /accounts/{id}/reset`) |

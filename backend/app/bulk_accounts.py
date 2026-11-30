@@ -99,13 +99,13 @@ def resolve_subscription_url(raw: Optional[str]) -> Optional[str]:
     return urljoin(base, raw.lstrip("/"))
 
 
-def validate_base_name(base_name: str, *, highest_index: int) -> None:
+def validate_base_name(base_name: str, *, highest_index: int, suffix: bool = True) -> None:
     """Raises ValueError if the longest username this batch would generate
     doesn't fit Marzban's limit. Checked against the HIGHEST index in the
     batch, not the first — a batch starting at 9 and running to 11 gains a
     digit partway through, and failing on item 3 after creating 1 and 2 is
     exactly the half-done state this check exists to prevent."""
-    longest = f"{base_name}{highest_index}"
+    longest = f"{base_name}{highest_index}" if suffix else base_name
     if len(longest) > MARZBAN_USERNAME_MAX_LEN:
         raise ValueError(
             f"Base name '{base_name}' is too long: this batch would need "
@@ -158,6 +158,7 @@ def plan_bulk_usernames(
     count: int,
     taken: Iterable[str],
     start_index: Optional[int] = None,
+    exact_name: bool = False,
 ) -> BulkNamePlan:
     """Works out exactly which usernames a batch will create, before creating any.
 
@@ -173,6 +174,19 @@ def plan_bulk_usernames(
     """
     if count < 1:
         raise ValueError("count must be at least 1")
+    if exact_name:
+        # One account with exactly this name — no numeric suffix, no "next free
+        # index" search: a taken name is reported as taken, never silently
+        # replaced by name2 (the operator asked for THIS username).
+        if count != 1:
+            raise ValueError("exact_name creates exactly one account")
+        validate_base_name(base_name, highest_index=0, suffix=False)
+        return BulkNamePlan(
+            base_name=base_name, start_index=0,
+            names=[PlannedName(index=0, username=base_name,
+                               already_exists=base_name.strip().lower() in
+                               {t.strip().lower() for t in taken if t and t.strip()})],
+        )
     if count > MAX_BULK_COUNT:
         raise ValueError(f"count must be at most {MAX_BULK_COUNT}")
 

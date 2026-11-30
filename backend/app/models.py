@@ -53,6 +53,11 @@ class Customer(SQLModel, table=True):
     # math — a family's balance is the same account roll-up every customer
     # gets (see services.MoneyBook).
     kind: str = Field(default="individual", index=True)
+    # Soft delete (2026-11-30, owner: «اکانتش رو حذف کنم، customer‌اش رو نمیشه
+    # حذف کرد»). A customer's ledger rows and soft-deleted accounts keep pointing
+    # at it forever, so a hard DELETE would orphan the history; archiving hides
+    # the customer from lists/pickers while every row stays intact and restorable.
+    archived_at: Optional[datetime] = None
 
     # ── shop-bot link (2026-10-01) ─────────────────────────────────────────
     # Binds this CUSTOMER (and through them, every account they own) to one
