@@ -598,6 +598,36 @@ def roll_usage_baseline_on_payg_entry(session: Session, account: Account, reason
     return True
 
 
+def is_pristine_account(session: Session, account: Account) -> bool:
+    """True for an account that was created and never actually SOLD or USED:
+    zero traffic ever observed, nothing billed on it, no live ledger row
+    against it.
+
+    2026-11-30 (owner: niroo_shayan, created then flipped to payg 15 s later,
+    came out owing 1,500,000): creating an account in the dashboard gives it
+    a default package size with billed_data_limit = 0, so "data_limit -
+    billed_data_limit" reads as a whole sold-but-uninvoiced package. That is
+    only true once someone actually sold it (a bill/settle/adjust with
+    billing) or the customer started using it. An untouched account switched
+    to payg is simply a payg account from the start — charging it the default
+    package is a phantom debt, the mirror image of the 2026-11-26 bug where a
+    REAL package vanished at the flip. Any usage or any ledger row on the
+    account keeps the 11-26 close-out behaviour."""
+    if (account.billed_data_limit or 0) > 0:
+        return False
+    if (account.used_traffic or 0) > 0 or (account.usage_baseline or 0) > 0:
+        return False
+    if (account.lifetime_used_traffic or 0) > (account.first_seen_traffic or 0):
+        return False
+    live_rows = session.exec(
+        select(LedgerEntry.id).where(
+            LedgerEntry.account_id == account.id,
+            LedgerEntry.voided_at.is_(None),
+        ).limit(1)
+    ).first()
+    return live_rows is None
+
+
 def snapshot_prepay_package_due(session: Session, account: Account) -> Optional[dict]:
     """What this account owes for its CURRENT prepay package right now — the
     sold-but-uninvoiced part (data_limit - billed_data_limit) at today's
@@ -618,6 +648,8 @@ def snapshot_prepay_package_due(session: Session, account: Account) -> Optional[
     group_id, data_limit via the payg shape, the group's rate): the package
     size and the rate are read from the prepay world being left."""
     if not account.data_limit:  # unlimited prepay: no fixed package, invoice by hand
+        return None
+    if is_pristine_account(session, account):
         return None
     due_bytes = max(0, account.data_limit - (account.billed_data_limit or 0))
     if due_bytes <= 0:

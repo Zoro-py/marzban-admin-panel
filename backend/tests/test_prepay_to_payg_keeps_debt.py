@@ -155,6 +155,36 @@ client.patch(f"/api/accounts/{ids['direct']}/billing", json={"billing_mode": "pr
 client.patch(f"/api/accounts/{ids['direct']}/billing", json={"billing_mode": "payg"})
 check("5a. payg->prepay->payg right away posts no second package charge", len(charges(ids["direct"])) == 1)
 
+# 6) 2026-11-30 niroo_shayan: a freshly created, never-used, never-invoiced
+#    account flipped to payg must NOT be charged the default package.
+with Session(engine) as s:
+    c_new, c_new_led, c_new_used = (Customer(name=n) for n in ("fresh", "fresh-with-ledger", "fresh-used"))
+    s.add_all([c_new, c_new_led, c_new_used])
+    s.commit()
+    for c in (c_new, c_new_led, c_new_used):
+        s.refresh(c)
+    fresh = Account(marzban_username="d-fresh", customer_id=c_new.id, billing_mode=BillingMode.prepay,
+                    data_limit=300 * GB, billed_data_limit=0, used_traffic=0, usage_baseline=0)
+    fresh_led = Account(marzban_username="d-fresh-led", customer_id=c_new_led.id, billing_mode=BillingMode.prepay,
+                        data_limit=100 * GB, billed_data_limit=0, used_traffic=0, usage_baseline=0)
+    fresh_used = Account(marzban_username="d-fresh-used", customer_id=c_new_used.id, billing_mode=BillingMode.prepay,
+                         data_limit=100 * GB, billed_data_limit=0, used_traffic=1 * GB, usage_baseline=0)
+    s.add_all([fresh, fresh_led, fresh_used])
+    s.commit()
+    for a in (fresh, fresh_led, fresh_used):
+        s.refresh(a)
+    s.add(LedgerEntry(type="charge", amount=1000, customer_id=c_new_led.id, account_id=fresh_led.id, note="earlier sale"))
+    s.commit()
+    fids = dict(fresh=fresh.id, led=fresh_led.id, used=fresh_used.id, c_new=c_new.id)
+r = client.patch(f"/api/accounts/{fids['fresh']}/billing", json={"billing_mode": "payg"})
+check("6a. flip of a pristine account accepted", r.status_code == 200)
+check("6b. pristine account is NOT charged the default 300 GB package", len(charges(fids["fresh"])) == 0 and net(fids["c_new"]) == 0)
+check("6c. skipped silently without a billed event", not events(fids["fresh"], "prepay_package_billed_on_payg_entry"))
+client.patch(f"/api/accounts/{fids['led']}/billing", json={"billing_mode": "payg"})
+check("6d. an account that already has a ledger row keeps the close-out charge", len(charges(fids["led"])) == 2)
+client.patch(f"/api/accounts/{fids['used']}/billing", json={"billing_mode": "payg"})
+check("6e. an account with real usage keeps the close-out charge", len(charges(fids["used"])) == 1)
+
 print()
 if failures:
     print(f"{len(failures)} FAILURES: {failures}")
