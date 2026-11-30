@@ -130,7 +130,13 @@ r = client.post(f"/api/shop/bot/orders/{oid2}/username", headers=BOT,
 check("stranger -> 404", r.status_code == 404)
 r = client.post(f"/api/shop/bot/orders/{oid2}/username", headers=BOT,
                 json={"telegram_id": 777, "name": "taken_name"})
-check("endpoint also refuses a taken name", r.status_code == 409)
+# Owner decision 2026-11-18: a taken name through THIS endpoint is uniquified
+# (taken_name -> taken_name-2), not bounced; the answer says so via was_taken.
+check("endpoint uniquifies a taken name instead of refusing",
+      r.status_code == 200 and r.json().get("was_taken") is True
+      and r.json().get("requested_username") == "taken_name-2")
+with Session(engine) as session:
+    check("order stored the uniquified name", session.get(ShopOrder, oid2).requested_username == "taken_name-2")
 r = client.post(f"/api/shop/bot/orders/{oid2}/username", headers=BOT,
                 json={"telegram_id": 777, "name": ""})
 check("empty name clears the choice", r.status_code == 200

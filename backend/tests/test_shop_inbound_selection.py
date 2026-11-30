@@ -77,9 +77,13 @@ async def fake_list_inbounds() -> dict:
     return LIVE_INBOUNDS
 
 
-async def fake_get_user(username: str) -> dict:
-    return {"username": username, "data_limit": 5 * 1024 ** 3, "expire": 4102444800,
-            "used_traffic": 0, "status": "active", "inbounds": {}}
+async def fake_get_user(username: str):
+    # Since the 2026-11-18 naming policy every NEW service name is probed with
+    # get_user and uniquified (ali -> ali-2 ...) until Marzban says "not found".
+    # The old fake answered "exists" for EVERY name, so all 50 candidates read
+    # as taken and each purchase failed with the exhaustion error. These
+    # purchases are brand-new accounts: nothing exists yet.
+    return None
 
 
 async def fake_modify_user(username: str, payload: dict) -> dict:

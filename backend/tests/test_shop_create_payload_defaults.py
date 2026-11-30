@@ -61,7 +61,15 @@ async def fake_create_user(payload: dict) -> dict:
 # Patch the singleton's METHODS (shop_service holds a direct reference to the
 # instance, so replacing the module attribute would not propagate — the same
 # approach tests/test_shop.py uses).
+async def fake_get_user(username: str):
+    # Since 2026-11-18 every new service name is probed with get_user (uniquify
+    # ali -> ali-2 ...); "not found" means the name is free. Unstubbed, the probe
+    # went to the real network and the purchase died with MarzbanUnavailable.
+    return None
+
+
 marzban_module.marzban_client.create_user = fake_create_user
+marzban_module.marzban_client.get_user = fake_get_user
 # The shopbot bot-side delivery push reads SHOP_BOT_TOKEN and would raise; the
 # provision path's delivery is best-effort — importing app with the token
 # unset already covers it.

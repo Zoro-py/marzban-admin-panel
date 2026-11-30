@@ -172,16 +172,25 @@ check("stuck rows carry the amount", d["stuck"][0]["price"] == 25_000)
 created: list[dict] = []
 
 
+_EXISTING_PANEL_USERS = {"shop1", "ali_second"}  # the fixture accounts, plus whatever gets created
+
+
 async def fake_create_user(payload: dict) -> dict:
     created.append(payload)
+    _EXISTING_PANEL_USERS.add(payload["username"])  # a created user exists in the panel afterwards
     return {"username": payload["username"], "inbounds": {}, "data_limit": payload.get("data_limit"),
             "expire": payload.get("expire"), "status": "active", "used_traffic": 0,
             "subscription_url": "/sub/tok"}
 
 
-async def fake_get_user(username: str) -> dict:
+async def fake_get_user(username: str):
     # The fixture account's real cap (10 GB) — a None here reads as "unlimited"
-    # and sends every renewal down the refund path.
+    # and sends every renewal down the refund path. Any OTHER name is "not
+    # found": since the 2026-11-18 naming policy a new service name is probed
+    # with get_user and uniquified, so answering "exists" for every name made
+    # all 50 candidates look taken and every new-name purchase fail.
+    if username not in _EXISTING_PANEL_USERS:
+        return None
     return {"username": username, "data_limit": 10 * 1024**3,
             "expire": 4102444800, "used_traffic": 0, "status": "active"}
 

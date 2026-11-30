@@ -64,7 +64,11 @@ async def fake_usage(username: str, start: str, end: str):
     if username in FAIL:
         raise MarzbanUnavailable("down")
     s, e = datetime.fromisoformat(start), datetime.fromisoformat(end)
-    return int((e - s).total_seconds() / 86400 * GB)
+    # Consistent with the seeded open period (8 GB over the 10 days since `mid`):
+    # 0.8 GB/day. A faster fake made the monthly sub-spans sum past the period
+    # total whenever a Jalali month boundary fell inside the open period, so the
+    # month-vs-window check passed or failed depending on the calendar day.
+    return int((e - s).total_seconds() / 86400 * 0.8 * GB)
 
 
 marzban_module.marzban_client.get_user_usage_bytes = fake_usage
@@ -219,8 +223,8 @@ check("usage: window cutting an OLD period -> that period prorated and labeled (
 check("usage: no ratio is computed from an estimated usage figure", u["utilization_pct"] is None and u["toman_per_used_gb"] is None)
 CALLS.clear()
 u = stmt(account_id=ids["pre"], since=iso(now - timedelta(days=5)))["volume"]
-check("usage: window inside the CURRENT period -> Marzban per-node history (exact, 5 days x 1 GB)",
-      u["usage_status"] == "complete" and abs(u["used_gb"] - 5) < 0.05, u)
+check("usage: window inside the CURRENT period -> Marzban per-node history (exact, 5 days x 0.8 GB)",
+      u["usage_status"] == "complete" and abs(u["used_gb"] - 4) < 0.05, u)
 check("usage: the history call never reaches back past the current period's reset",
       CALLS and all(datetime.fromisoformat(c[1]) >= mid - timedelta(seconds=1) for c in CALLS), CALLS)
 r = stmt(account_id=ids["pre"], since="2000-01-01T00:00:00Z")

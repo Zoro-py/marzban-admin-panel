@@ -27,7 +27,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from sqlmodel import Session  # noqa: E402
 
 from app.db import engine, init_db  # noqa: E402
-from app.models import ShopUser  # noqa: E402
+from app.models import ShopTopupStatus, ShopUser  # noqa: E402
 from app.shop_service import create_topup, find_prior_receipt_text_use  # noqa: E402
 
 init_db()
@@ -89,6 +89,13 @@ with Session(engine) as session:
     # None / empty receipt_text never matches anything.
     check("None receipt_text returns None", find_prior_receipt_text_use(session, None) is None)
     check("empty-string receipt_text returns None", find_prior_receipt_text_use(session, "   ") is None)
+
+    # One pending order-less top-up per shop user is a standing rule (a resent
+    # receipt must not open a second row), so settle user_a's first one before
+    # creating the photo-only top-up this section needs.
+    topup1.status = ShopTopupStatus.rejected
+    session.add(topup1)
+    session.commit()
 
     # A topup created without receipt_text (photo-based) doesn't interfere.
     topup3 = create_topup(session, user_a, 10_000, receipt_file_id="some_file_id")

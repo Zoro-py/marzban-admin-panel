@@ -59,8 +59,8 @@ def _seed() -> None:
     for aid, user, cust, grp in [(1, "khanevadeh1", 1, None), (2, "khanevadeh2", 2, None), (3, "khanevadeh3", 3, None),
                                  (4, "Khanevadeh4", 4, None), (6, "khanevadeh6", 6, 1), (7, "solo", 7, None)]:
         c.execute("INSERT INTO account (id, marzban_username, customer_id, group_id, role, billing_mode, used_traffic, lifetime_used_traffic, "
-                  "usage_baseline, billed_data_limit, first_seen_traffic, auto_renew_enabled, created_at) "
-                  "VALUES (?,?,?,?,'primary','prepay',0,0,0,0,0,1,?)", (aid, user, cust, grp, ts))
+                  "usage_baseline, billed_data_limit, first_seen_traffic, auto_renew_enabled, auto_suspended, created_at) "
+                  "VALUES (?,?,?,?,'primary','prepay',0,0,0,0,0,1,0,?)", (aid, user, cust, grp, ts))
     rows = [  # (type, amount, customer, account, group)
         ("charge", 50000, 1, 1, None), ("charge", 50000, 3, 3, None), ("charge", 75000, 4, 4, None),
         ("credit", 25000, 4, 4, None), ("charge", 10000, 4, None, None),  # customer-only row on #4
@@ -128,8 +128,8 @@ def test_extends_existing_family_case_insensitive() -> None:
     c = sqlite3.connect(_DB)
     c.execute("INSERT INTO customer (id, name, is_group_rep, kind, created_at) VALUES (20,'KHANEVADEH',0,'individual','2026-09-14 10:00:00.000000')")
     c.execute("INSERT INTO account (id, marzban_username, customer_id, role, billing_mode, used_traffic, lifetime_used_traffic, usage_baseline, "
-              "billed_data_limit, first_seen_traffic, auto_renew_enabled, created_at) "
-              "VALUES (30,'other',20,'primary','prepay',0,0,0,0,0,1,'2026-09-14 10:00:00.000000')")
+              "billed_data_limit, first_seen_traffic, auto_renew_enabled, auto_suspended, created_at) "
+              "VALUES (30,'other',20,'primary','prepay',0,0,0,0,0,1,0,'2026-09-14 10:00:00.000000')")
     c.commit(); c.close()
     conn = sqlite3.connect(_DB, isolation_level=None)
     rep = mf.merge(conn, "khanevadeh", "khanevadeh", apply=True)
